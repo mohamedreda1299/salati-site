@@ -5089,12 +5089,12 @@ body:has(> #root > .artifact-card){background:transparent}body:has(> #root > .ar
 <script>
 (function(){
   var TEST=/[?&]test=1/.test(location.search);
-  var NS=TEST?"salati-ratings-test":"salati-ratings-v1", API="https://abacus.jasoncameron.dev";
+  var BUCKET = TEST ? "4YK3pRb1XJ7kWnx5B5wdfc" : "ML4fM24zg7qmFBUVdrqYo";
+  var BASE="https://kvdb.io/"+BUCKET;
   var AR=["٠","١","٢","٣","٤","٥","٦","٧","٨","٩"];
   function ar(n){return String(n).replace(/[0-9]/g,function(d){return AR[+d]});}
   function fmt(n){return (Math.round(n*10)/10).toFixed(1).replace(".","٫").replace(/[0-9]/g,function(d){return AR[+d]});}
 
-  // live download counter (GitHub API answers from this origin)
   fetch("https://api.github.com/repos/mohamedreda1299/noor/releases?per_page=100")
     .then(function(r){return r.json()})
     .then(function(rel){
@@ -5110,40 +5110,62 @@ body:has(> #root > .artifact-card){background:transparent}body:has(> #root > .ar
   var stars=document.querySelectorAll("#salati-stars button");
   var sumEl=document.getElementById("salati-rate-sum");
   var voted=null;
-  try{ voted=localStorage.getItem("salati_rating"); }catch(e){}
+  try{ voted=parseInt(localStorage.getItem("salati_rating"),10)||null; }catch(e){}
   function paint(v){ for(var i=0;i<stars.length;i++){ var s=+stars[i].getAttribute("data-v"); stars[i].classList.toggle("on", v!=null && s<=v); } }
-  function getCount(k){
-    return fetch(API+"/get/"+NS+"/"+k).then(function(r){return r.json()}).then(function(j){
-      return (j&&typeof j.value==="number")?j.value:0;
-    }).catch(function(){return 0;});
+  function deviceKey(){
+    var k=null;
+    try{ k=localStorage.getItem("salati_device"); }catch(e){}
+    if(!k){ k="d"+Date.now().toString(36)+Math.random().toString(36).slice(2,12); try{ localStorage.setItem("salati_device",k); }catch(e){} }
+    return k;
   }
-  function loadAll(){
-    var keys=["star1","star2","star3","star4","star5"];
-    return Promise.all(keys.map(getCount)).then(function(c){
-      var n=0,sum=0;
-      for(var i=0;i<5;i++){ n+=c[i]; sum+=(i+1)*c[i]; }
-      return {count:n,avg:n?sum/n:0};
-    });
+  function getAll(){
+    return fetch(BASE+"/?keys=true").then(function(r){ if(!r.ok) throw new Error("list"); return r.text(); })
+      .then(function(txt){
+        var keys=txt.split("
+").map(function(s){return s.trim();}).filter(Boolean).slice(0,400);
+        return Promise.all(keys.map(function(k){
+          return fetch(BASE+"/"+encodeURIComponent(k)).then(function(r){ return r.ok?r.text():null; }).catch(function(){ return null; });
+        }));
+      })
+      .then(function(vals){
+        var n=0,sum=0;
+        vals.forEach(function(v){ var x=parseInt(v,10); if(x>=1&&x<=5){ n++; sum+=x; } });
+        return {count:n, avg:n?sum/n:0};
+      });
+  }
+  function put(v){
+    return fetch(BASE+"/"+encodeURIComponent(deviceKey()), {method:"PUT", body:String(v)})
+      .then(function(r){ if(!r.ok) throw new Error("put"); return true; });
   }
   function show(res){
     if(!res||!res.count){ sumEl.textContent="لسه مفيش تقييمات — اضغط نجمة"; return; }
     sumEl.textContent=fmt(res.avg)+" من ٥ — "+ar(res.count)+" تقييم";
   }
-  loadAll().then(function(res){ show(res); if(voted) paint(+voted); });
+  var ok=true;
+  getAll().then(function(res){ show(res); if(voted) paint(voted); })
+    .catch(function(){ ok=false; sumEl.textContent="التقييمات مش متاحة دلوقتي"; });
+
   for(var i=0;i<stars.length;i++){
     stars[i].addEventListener("click",function(){
-      if(voted){ sumEl.innerHTML='<span class="salati-rate-thanks">انت قيّمت التطبيق قبل كده ('+ar(+voted)+' نجوم)</span>'; return; }
+      if(!ok){ sumEl.textContent="التقييمات مش متاحة دلوقتي"; return; }
       var v=+this.getAttribute("data-v");
+      var prev=voted;
       paint(v); sumEl.textContent="بيتسجل…";
-      fetch(API+"/hit/"+NS+"/star"+v).then(function(r){ if(!r.ok) throw new Error("bad"); return loadAll(); })
-        .then(function(res){
-          voted=v;
-          try{ localStorage.setItem("salati_rating",String(v)); }catch(e){}
-          sumEl.innerHTML='<span class="salati-rate-thanks">شكرًا! تقييمك اتسجل</span> · '+fmt(res.avg)+" من ٥ — "+ar(res.count)+" تقييم";
-        }).catch(function(){
-          paint(null);
-          sumEl.textContent="مش قادر أسجل التقييم دلوقتي، جرب تاني بعد شوية";
-        });
+      put(v).then(function(){
+        voted=v; try{ localStorage.setItem("salati_rating",String(v)); }catch(e){}
+        return getAll();
+      }).then(function(res){
+        if(prev && prev!==v){
+          sumEl.innerHTML='<span class="salati-rate-thanks">تقييمك اتحدّث من '+ar(prev)+' لـ'+ar(v)+' نجوم</span>'+(res&&res.count?" · "+fmt(res.avg)+" من ٥ — "+ar(res.count)+" تقييم":"");
+        } else if(prev){
+          sumEl.innerHTML='<span class="salati-rate-thanks">تقييمك '+ar(v)+' نجوم</span>'+(res&&res.count?" · "+fmt(res.avg)+" من ٥ — "+ar(res.count)+" تقييم":"");
+        } else {
+          sumEl.innerHTML='<span class="salati-rate-thanks">شكرًا! تقييمك اتسجل</span>'+(res&&res.count?" · "+fmt(res.avg)+" من ٥ — "+ar(res.count)+" تقييم":"");
+        }
+      }).catch(function(){
+        paint(prev);
+        sumEl.textContent="مش قادر أسجل التقييم دلوقتي، جرب تاني بعد شوية";
+      });
     });
   }
 })();
